@@ -39,6 +39,7 @@ from mcp_server.core.errors import (
 )
 from mcp_server.core.result_models import (
     ConsumableItemsResult,
+    ScaleHistoryResult,
     ControlResult,
     DeviceCapabilitiesResult,
     DeviceListResult,
@@ -106,6 +107,7 @@ ControlToolResult = Annotated[types.CallToolResult, ControlResult]
 SceneListToolResult = Annotated[types.CallToolResult, SceneListResult]
 SceneExecutionToolResult = Annotated[types.CallToolResult, SceneExecutionResult]
 ConsumableItemsToolResult = Annotated[types.CallToolResult, ConsumableItemsResult]
+ScaleHistoryToolResult = Annotated[types.CallToolResult, ScaleHistoryResult]
 IntentControlToolResult = Annotated[types.CallToolResult, IntentControlResult]
 PingToolResult = Annotated[types.CallToolResult, PingResult]
 
@@ -630,6 +632,11 @@ def build_tool_catalog() -> Dict[str, Any]:
             "name": "get_consumable_items",
             "category": "home",
             "purpose": "查看家庭中的耗材条目",
+        },
+        {
+            "name": "get_scale_history",
+            "category": "device",
+            "purpose": "读取蓝牙体脂秤（如 S800）在米家 eco 云里的历史称重与体成分，MIoT 设备接口读不到这类秤",
         },
         {
             "name": "ping",
@@ -1708,6 +1715,59 @@ async def get_consumable_items(home_name: str = "", home_id: str = "") -> Consum
         return build_result(True, f"Loaded {len(items)} consumable items", items=items, count=len(items))
     except Exception as exc:
         logger.error(f"Failed to get consumable items: {exc}")
+        return build_error_result(exc)
+
+
+@mcp.tool(name="get_scale_history")
+async def get_scale_history(
+    device_name: str = "",
+    device_id: str = "",
+    model: str = "",
+    limit: int = 20,
+    user_name: str = "",
+) -> ScaleHistoryToolResult:
+    """Read a Bluetooth body composition scale's history from the Xiaomi Home eco cloud.
+
+    Bluetooth-only scales (e.g. Mijia S800, xiaomi.scales.ms116) have no
+    WiFi/cloud link, so get_device_status cannot read them. Their history
+    lives in the eco cloud and is returned here newest-first, with clean
+    fields such as weight_kg, bmi, body_fat_pct, muscle_mass_kg and
+    visceral_fat. When the account has exactly one scale, no device
+    argument is needed; with several scales, pass device_name, device_id
+    or model.
+    """
+    adapter = get_adapter()
+    if not adapter:
+        return build_result(False, "Adapter not initialized")
+
+    try:
+        await ensure_connected(adapter)
+        history = await adapter.get_scale_history(
+            model=model,
+            device_name=device_name,
+            device_id=device_id,
+            limit=limit,
+            user_name=user_name,
+        )
+        latest = history.get("latest") or {}
+        if latest:
+            assistant_summary = (
+                f"{history['device'].get('name') or history['model']} 最近一次称重："
+                f"{latest.get('measured_at')}，{latest.get('weight_kg')} kg"
+                + (f"，体脂 {latest.get('body_fat_pct')}%" if latest.get("body_fat_pct") is not None else "")
+                + (f"，BMI {latest.get('bmi')}" if latest.get("bmi") is not None else "")
+                + f"，共 {history['count']} 条记录。"
+            )
+        else:
+            assistant_summary = f"{history['device'].get('name') or history['model']} 暂无称重记录。"
+        return build_result(
+            True,
+            f"Loaded {history['count']} scale records for {history['device'].get('name') or history['model']}",
+            assistant_summary=assistant_summary,
+            **history,
+        )
+    except Exception as exc:
+        logger.error(f"Failed to get scale history: {exc}")
         return build_error_result(exc)
 
 

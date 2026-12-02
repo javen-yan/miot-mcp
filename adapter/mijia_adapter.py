@@ -9,7 +9,8 @@ import subprocess
 import sys
 import traceback
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 import threading
 import time
 from pathlib import Path
@@ -18,6 +19,99 @@ from PIL import Image
 from qrcode import QRCode
 
 _LOGGER = get_logger(__name__)
+
+# Xiaomi Home "eco" cloud scale history.
+#
+# Bluetooth-only body composition scales (e.g. Mijia S800,
+# xiaomi.scales.ms116) have no WiFi/cloud link, so the MIoT device API
+# cannot read them: their properties are notify/BLE-only and the
+# request-offline-data / sync actions fail. The history the Mi Home app
+# shows lives in the eco cloud instead and is readable with the same
+# mijiaAPI session (same signing as the device API):
+#
+#     POST https://api.io.mi.com/app/eco/scale/getData
+#     {"param": {"endTime": 1, "beginTime": <ms>},
+#      "model": "xiaomi.scales.ms116", "uid": <xiaomi user id>, "did": 0}
+#
+# Pages return 20 records newest-first; the next page starts at the last
+# record's createTime. Each record's "data" is a JSON string with the full
+# body composition. Field meanings follow AlexxIT/SmartScaleConnect's
+# unmarshalScaleData.
+#
+# Raw record key -> (clean name, unit). The eco API returns 0 for fields a
+# record does not carry (e.g. weight-only weigh-ins), so 0 values are
+# dropped for composition fields below, except body_type where 0 is valid.
+SCALE_FIELDS = {
+    "weight": ("weight_kg", "kg"),
+    "bmi": ("bmi", ""),
+    "bfp": ("body_fat_pct", "%"),
+    "bwp": ("body_water_pct", "%"),
+    "bmc": ("bone_mass_kg", "kg"),
+    "slm": ("muscle_mass_kg", "kg"),
+    "smm": ("skeletal_muscle_kg", "kg"),
+    "pm": ("protein_kg", "kg"),
+    "pp": ("protein_pct", "%"),
+    "vfl": ("visceral_fat", ""),
+    "bmr": ("basal_metabolism_kcal", "kcal"),
+    "ma": ("metabolic_age", "y"),
+    "sbc": ("body_score", ""),
+    "heartRate": ("heart_rate_bpm", "bpm"),
+    "bfm": ("fat_mass_kg", "kg"),
+    "ffm": ("lean_mass_kg", "kg"),
+    "bwm": ("body_water_kg", "kg"),
+    "swt": ("standard_weight_kg", "kg"),
+    "whr": ("waist_hip_ratio", ""),
+    "slp": ("muscle_pct", "%"),
+    "bmcp": ("bone_pct", "%"),
+    "bt": ("body_type", ""),
+}
+
+
+def _coerce_scale_number(value: Any) -> Any:
+    """Convert a scale field value to a number when it arrives as a string."""
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return value
+        return int(number) if number.is_integer() else number
+    return value
+
+
+def parse_scale_record(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Parse one raw eco/scale/getData record into clean body-composition fields."""
+    try:
+        data = json.loads(item.get("data", "{}") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    measured_at_ms = item.get("createTime")
+    row: Dict[str, Any] = {
+        "measured_at_ms": measured_at_ms,
+        "measured_at": (
+            datetime.fromtimestamp(measured_at_ms / 1000, tz=timezone.utc).isoformat()
+            if isinstance(measured_at_ms, (int, float))
+            else None
+        ),
+        "did": item.get("did"),
+        "user": (data.get("user") or {}).get("name") if isinstance(data.get("user"), dict) else None,
+    }
+    for src, (dst, _unit) in SCALE_FIELDS.items():
+        raw = data.get(src)
+        if raw is None:
+            continue
+        value = _coerce_scale_number(raw)
+        if isinstance(value, (int, float)) and value == 0 and src != "bt":
+            continue
+        row[dst] = value
+    return row
+
 
 class MijiaAdapter:
     """Mijia device adapter"""
@@ -796,6 +890,145 @@ class MijiaAdapter:
         except Exception as e:
             _LOGGER.error(f"Failed to get consumable item list: {e}")
             raise
+
+    async def get_scale_history(
+        self,
+        model: str = "",
+        device_name: str = "",
+        device_id: str = "",
+        limit: int = 20,
+        user_name: str = "",
+    ) -> Dict[str, Any]:
+        """Read a Bluetooth body composition scale's history from the eco cloud.
+
+        The MIoT device API cannot reach Bluetooth-only scales, so this
+        reads the same history the Mi Home app shows via
+        POST /app/eco/scale/getData. Returns records newest-first.
+
+        Args:
+            model: Scale model, e.g. "xiaomi.scales.ms116" (S800). Optional
+                when the account has exactly one scale, or when device_name
+                / device_id identifies it.
+            device_name: Friendly scale name, e.g. the name shown in Mi Home.
+            device_id: Scale did.
+            limit: Maximum records to return (1-500, default 20 = one page).
+            user_name: Only return records for this profile name, when a
+                scale is shared by several people.
+
+        Returns:
+            Dict with model, device summary, records (newest first), count,
+            latest and earliest records.
+        """
+        if not self.connected or not self._api:
+            raise RuntimeError("Not connected to Mijia cloud service")
+
+        limit = max(1, min(int(limit), 500))
+
+        # Resolve the scale: by device first, then by model, then the only
+        # scale on the account. Multiple scales without a filter is ambiguous.
+        device: Optional[Dict[str, Any]] = None
+        if device_id or device_name:
+            device = await self.resolve_single_device(
+                device_name=device_name, device_id=device_id
+            )
+            resolved_model = str(device.get("model", "") or "")
+            if "scales." not in resolved_model.lower():
+                raise RuntimeError(
+                    f"Device {device.get('name')} ({resolved_model}) is not a scale"
+                )
+            if model and resolved_model.lower() != model.strip().lower():
+                raise RuntimeError(
+                    f"Device {device.get('name')} is {resolved_model}, not {model}"
+                )
+        else:
+            devices = await self.list_device_infos(refresh=not self._device_infos)
+            scales = [
+                item for item in devices
+                if "scales." in str(item.get("model", "") or "").lower()
+            ]
+            if model:
+                wanted = model.strip().lower()
+                scales = [
+                    item for item in scales
+                    if str(item.get("model", "") or "").lower() == wanted
+                ]
+                if not scales:
+                    raise RuntimeError(f"No scale matched model={model!r}")
+            if not scales:
+                raise RuntimeError(
+                    "No Xiaomi scale found on this account. "
+                    "Call list_devices first to check the scale model."
+                )
+            if len(scales) > 1:
+                candidates = [
+                    f"{item.get('name')} ({item.get('model')}, "
+                    f"{item.get('room_name') or 'unknown room'} / "
+                    f"{item.get('home_name') or 'unknown home'})"
+                    for item in scales[:5]
+                ]
+                raise RuntimeError(
+                    f"Multiple scales matched. Candidates: {candidates}. "
+                    "Specify device_name, device_id or model."
+                )
+            device = scales[0]
+
+        resolved_model = str(device.get("model", "") or "")
+        auth_data = self._auth_data or getattr(self._api, "auth_data", None) or {}
+        try:
+            uid = int(auth_data["userId"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("Could not read userId from the saved login") from exc
+
+        records: List[Dict[str, Any]] = []
+        begin = int(time.time() * 1000)
+        try:
+            while len(records) < limit:
+                page = self._api._request("/eco/scale/getData", {
+                    "param": {"endTime": 1, "beginTime": begin},
+                    "model": resolved_model,
+                    "uid": uid,
+                    "did": 0,
+                })
+                if not page:
+                    break
+                if not isinstance(page, list):
+                    raise RuntimeError(
+                        f"Unexpected eco/scale/getData response: {type(page).__name__}"
+                    )
+                for item in page:
+                    if not isinstance(item, dict):
+                        continue
+                    row = parse_scale_record(item)
+                    if user_name and str(row.get("user") or "").lower() != user_name.strip().lower():
+                        continue
+                    records.append(row)
+                    if len(records) >= limit:
+                        break
+                if len(page) < 20:
+                    break
+                last_create_time = page[-1].get("createTime")
+                if not isinstance(last_create_time, (int, float)) or last_create_time >= begin:
+                    break
+                begin = last_create_time
+        except Exception as exc:
+            _LOGGER.error(f"Failed to get scale history for {resolved_model}: {exc}")
+            raise
+
+        records = records[:limit]
+        return {
+            "model": resolved_model,
+            "device": {
+                "device_id": str(device.get("did", "")),
+                "name": device.get("name"),
+                "model": resolved_model,
+                "room_name": device.get("room_name"),
+                "home_name": device.get("home_name"),
+            },
+            "records": records,
+            "count": len(records),
+            "latest": records[0] if records else None,
+            "earliest": records[-1] if records else None,
+        }
 
     def _fetch_all_raw_devices(self) -> List[Dict[str, Any]]:
         """Fetch both home devices and shared devices from Mijia cloud."""

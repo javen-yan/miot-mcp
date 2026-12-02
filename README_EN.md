@@ -48,6 +48,9 @@ A productized Mijia MCP server built on top of `mijiaAPI 5.x` and Xiaomi's offic
 - `execute_scene`
 - `get_consumable_items`
 
+### Scale History
+- `get_scale_history` — Read a Bluetooth body composition scale's history (e.g. Mijia 8-electrode S800, `xiaomi.scales.ms116`) from the Xiaomi Home eco cloud. The MIoT device API cannot read these Bluetooth-only scales (their properties are BLE-notify only and offline-data sync actions fail), so this tool calls `POST /app/eco/scale/getData` directly. Resolve the scale by `model` / `device_name` / `device_id`; `limit` defaults to 20 (20 per page, newest first), with an optional `user_name` filter when a scale is shared.
+
 ### MCP Resources
 - `mijia://service`
 - `mijia://homes`

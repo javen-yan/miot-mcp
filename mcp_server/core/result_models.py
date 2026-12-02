@@ -104,6 +104,16 @@ class ConsumableItemsResult(MCPResultModel):
     count: Optional[int] = Field(default=None, description="Number of consumable items.")
 
 
+class ScaleHistoryResult(MCPResultModel):
+    model: Optional[str] = Field(default=None, description="Scale model, e.g. xiaomi.scales.ms116.")
+    device: Optional[Dict[str, Any]] = Field(default=None, description="Resolved scale summary.")
+    records: Optional[List[Dict[str, Any]]] = Field(default=None, description="Body-composition records, newest first.")
+    count: Optional[int] = Field(default=None, description="Number of records in the result.")
+    latest: Optional[Dict[str, Any]] = Field(default=None, description="Most recent record, if any.")
+    earliest: Optional[Dict[str, Any]] = Field(default=None, description="Oldest record in the result, if any.")
+    assistant_summary: Optional[str] = Field(default=None, description="Short natural-language summary of the latest weigh-in.")
+
+
 class IntentControlResult(MCPResultModel):
     route: Optional[str] = Field(default=None, description="Routing decision taken by the intent controller.")
     parsed_intent: Optional[Dict[str, Any]] = Field(default=None, description="Parsed intent details inferred from the query.")
