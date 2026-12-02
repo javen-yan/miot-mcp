@@ -40,8 +40,9 @@ _LOGGER = get_logger(__name__)
 #
 # Raw record key -> (clean name, unit). The eco API returns 0 for fields a
 # record does not carry (e.g. weight-only weigh-ins), so 0 values are
-# dropped for composition fields below, except body_type and the segment
-# scores (*_s), where 0 is valid (standard).
+# dropped for composition fields below, except body_type, the segment
+# scores (*_s) and the weight-advice targets (wc/fc/mc), where 0 is valid
+# (standard / no change needed).
 SCALE_FIELDS = {
     "weight": ("weight_kg", "kg"),
     "bmi": ("bmi", ""),
@@ -90,6 +91,14 @@ SCALE_FIELDS = {
     "tfm_s": ("trunk_fat_score", ""),
     "llfm_s": ("left_leg_fat_score", ""),
     "rlfm_s": ("right_leg_fat_score", ""),
+    # App-visible fields not in the first version: skeletal muscle
+    # index, recommended calorie intake, and the weight-advice targets
+    # (weight / fat / muscle control, kg; 0 is a valid "no change" value).
+    "limbmi": ("skeletal_muscle_index", ""),
+    "cin": ("recommended_calorie_intake_kcal", "kcal"),
+    "wc": ("weight_control_kg", "kg"),
+    "fc": ("fat_control_kg", "kg"),
+    "mc": ("muscle_control_kg", "kg"),
 }
 
 
@@ -133,9 +142,10 @@ def parse_scale_record(item: Dict[str, Any]) -> Dict[str, Any]:
         if raw is None:
             continue
         value = _coerce_scale_number(raw)
-        # 0 means "not carried" for composition fields, except body_type
-        # and the segment scores, where 0 is a valid value (standard).
-        if isinstance(value, (int, float)) and value == 0 and src != "bt" and not src.endswith("_s"):
+        # 0 means "not carried" for composition fields, except body_type,
+        # the segment scores and the weight-advice targets, where 0 is a
+        # valid value (standard / no change needed).
+        if isinstance(value, (int, float)) and value == 0 and src != "bt" and not src.endswith("_s") and src not in ("wc", "fc", "mc"):
             continue
         row[dst] = value
     return row

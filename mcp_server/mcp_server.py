@@ -1735,7 +1735,10 @@ async def get_scale_history(
     visceral_fat, plus segmental muscle/fat per limb and trunk
     (left_arm_muscle_kg, right_arm_muscle_kg, trunk_muscle_kg,
     left_leg_muscle_kg, right_leg_muscle_kg and the matching *_fat_kg
-    fields, with *_score fields vs standard) on eight-electrode scales.
+    fields, with *_score fields vs standard) on eight-electrode scales,
+    and the weight-advice targets (standard_weight_kg,
+    weight_control_kg, fat_control_kg, muscle_control_kg),
+    skeletal_muscle_index and recommended_calorie_intake_kcal.
     When the account has exactly one scale, no device
     argument is needed; with several scales, pass device_name, device_id
     or model.
