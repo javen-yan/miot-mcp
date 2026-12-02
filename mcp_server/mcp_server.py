@@ -1732,7 +1732,11 @@ async def get_scale_history(
     WiFi/cloud link, so get_device_status cannot read them. Their history
     lives in the eco cloud and is returned here newest-first, with clean
     fields such as weight_kg, bmi, body_fat_pct, muscle_mass_kg and
-    visceral_fat. When the account has exactly one scale, no device
+    visceral_fat, plus segmental muscle/fat per limb and trunk
+    (left_arm_muscle_kg, right_arm_muscle_kg, trunk_muscle_kg,
+    left_leg_muscle_kg, right_leg_muscle_kg and the matching *_fat_kg
+    fields, with *_score fields vs standard) on eight-electrode scales.
+    When the account has exactly one scale, no device
     argument is needed; with several scales, pass device_name, device_id
     or model.
     """

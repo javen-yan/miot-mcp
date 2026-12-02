@@ -40,7 +40,8 @@ _LOGGER = get_logger(__name__)
 #
 # Raw record key -> (clean name, unit). The eco API returns 0 for fields a
 # record does not carry (e.g. weight-only weigh-ins), so 0 values are
-# dropped for composition fields below, except body_type where 0 is valid.
+# dropped for composition fields below, except body_type and the segment
+# scores (*_s), where 0 is valid (standard).
 SCALE_FIELDS = {
     "weight": ("weight_kg", "kg"),
     "bmi": ("bmi", ""),
@@ -64,6 +65,31 @@ SCALE_FIELDS = {
     "slp": ("muscle_pct", "%"),
     "bmcp": ("bone_pct", "%"),
     "bt": ("body_type", ""),
+    # Segmental (eight-electrode scales, e.g. S800): muscle / fat per
+    # limb + trunk. lam/ram = left/right arm muscle, tm = trunk muscle,
+    # llm/rlm = left/right leg muscle; larm/rafm = left/right arm fat,
+    # tfm = trunk fat, llfm/rlfm = left/right leg fat. *_s = segment
+    # score vs standard (-1 below, 0 standard, 1 above).
+    "lam": ("left_arm_muscle_kg", "kg"),
+    "ram": ("right_arm_muscle_kg", "kg"),
+    "tm": ("trunk_muscle_kg", "kg"),
+    "llm": ("left_leg_muscle_kg", "kg"),
+    "rlm": ("right_leg_muscle_kg", "kg"),
+    "larm": ("left_arm_fat_kg", "kg"),
+    "rafm": ("right_arm_fat_kg", "kg"),
+    "tfm": ("trunk_fat_kg", "kg"),
+    "llfm": ("left_leg_fat_kg", "kg"),
+    "rlfm": ("right_leg_fat_kg", "kg"),
+    "lam_s": ("left_arm_muscle_score", ""),
+    "ram_s": ("right_arm_muscle_score", ""),
+    "tm_s": ("trunk_muscle_score", ""),
+    "llm_s": ("left_leg_muscle_score", ""),
+    "rlm_s": ("right_leg_muscle_score", ""),
+    "larm_s": ("left_arm_fat_score", ""),
+    "rafm_s": ("right_arm_fat_score", ""),
+    "tfm_s": ("trunk_fat_score", ""),
+    "llfm_s": ("left_leg_fat_score", ""),
+    "rlfm_s": ("right_leg_fat_score", ""),
 }
 
 
@@ -107,7 +133,9 @@ def parse_scale_record(item: Dict[str, Any]) -> Dict[str, Any]:
         if raw is None:
             continue
         value = _coerce_scale_number(raw)
-        if isinstance(value, (int, float)) and value == 0 and src != "bt":
+        # 0 means "not carried" for composition fields, except body_type
+        # and the segment scores, where 0 is a valid value (standard).
+        if isinstance(value, (int, float)) and value == 0 and src != "bt" and not src.endswith("_s"):
             continue
         row[dst] = value
     return row

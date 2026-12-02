@@ -51,7 +51,7 @@
 - `get_consumable_items`
 
 ### 体脂秤历史
-- `get_scale_history` — 读取蓝牙体脂秤（如米家八电极 S800，`xiaomi.scales.ms116`）在米家 eco 云里的历史称重与体成分。MIoT 设备接口读不到这类蓝牙秤（属性仅支持 BLE 通知，离线数据同步动作也会失败），所以本工具直接走 `POST /app/eco/scale/getData`，按 `model` / `device_name` / `device_id` 定位秤，`limit` 默认 20 条（每页 20 条，最新在前），可选 `user_name` 按使用者过滤。
+- `get_scale_history` — 读取蓝牙体脂秤（如米家八电极 S800，`xiaomi.scales.ms116`）在米家 eco 云里的历史称重与体成分，含八电极秤的分段肌肉/脂肪（左臂、右臂、躯干、左腿、右腿）及分段评分。MIoT 设备接口读不到这类蓝牙秤（属性仅支持 BLE 通知，离线数据同步动作也会失败），所以本工具直接走 `POST /app/eco/scale/getData`，按 `model` / `device_name` / `device_id` 定位秤，`limit` 默认 20 条（每页 20 条，最新在前），可选 `user_name` 按使用者过滤。
 
 ### MCP 资源
 - `mijia://service`
